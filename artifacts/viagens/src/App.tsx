@@ -8,13 +8,13 @@ import {
 import type { Trip } from '@workspace/api-client-react';
 import {
   Banknote, CalendarDays, ChevronDown, ChevronLeft, ChevronRight,
-  CircleCheck, Route as RouteIcon, Wallet,
+  CircleCheck, Wallet,
 } from 'lucide-react';
 
 type Mode = 'dia' | 'sem' | 'mes' | 'per';
 type State = {
   mode: Mode; pre: string; from: string; to: string; ref: Date;
-  desl: boolean; desc: boolean; conf: boolean; undo: number[] | null;
+  desc: boolean; conf: boolean; undo: number[] | null;
 };
 
 const EMPTY_TRIPS: Trip[] = [];
@@ -34,18 +34,18 @@ const colorOf = (name: string) => {
   for (const character of name) index = (index * 33 + character.charCodeAt(0)) % 4;
   return `hsl(var(--c${index}))`;
 };
-const total = (t: Trip, desl: boolean) => t.km * t.rate + (desl ? (t.desl || 0) * (t.deslRate ?? t.rate) : 0);
-const shownKm = (t: Trip, desl: boolean) => t.km + (desl ? (t.desl || 0) : 0);
+const total = (t: Trip) => t.km * t.rate + (t.desl || 0) * (t.deslRate ?? t.rate);
+const shownKm = (t: Trip) => t.km + (t.desl || 0);
 
-type Agg = { n: number; km: number; dk: number; rod: number; v: number; on: number; off: number };
-const agg = (items: Trip[], desl: boolean): Agg => {
+type Agg = { n: number; km: number; dk: number; rod: number; v: number; tripValue: number; displacementValue: number };
+const agg = (items: Trip[]): Agg => {
   const km = items.reduce((s, t) => s + t.km, 0);
   const dk = items.reduce((s, t) => s + (t.desl || 0), 0);
+  const tripValue = items.reduce((s, t) => s + t.km * t.rate, 0);
+  const displacementValue = items.reduce((s, t) => s + (t.desl || 0) * (t.deslRate ?? t.rate), 0);
   return {
-    n: items.length, km, dk, rod: km + dk,
-    v: items.reduce((s, t) => s + total(t, desl), 0),
-    on: items.reduce((s, t) => s + total(t, true), 0),
-    off: items.reduce((s, t) => s + total(t, false), 0),
+    n: items.length, km, dk, rod: km + dk, tripValue, displacementValue,
+    v: tripValue + displacementValue,
   };
 };
 const dateLabel = (trip: Trip) => {
@@ -58,9 +58,9 @@ function App() {
   const paymentMutation = useUpdateTripPayments();
   const trips = tripsQuery.data ?? EMPTY_TRIPS;
   const [state, setState] = useState<State>(() => {
-    let desl = true; let desc = true;
-    try { desl = localStorage.getItem('viagens-desl') !== '0'; desc = localStorage.getItem('viagens-desc') !== '0'; } catch { /* local storage unavailable */ }
-    return { mode: 'per', pre: 'tudo', from: '', to: '', ref: new Date(), desl, desc, conf: false, undo: null };
+    let desc = true;
+    try { desc = localStorage.getItem('viagens-desc') !== '0'; } catch { /* local storage unavailable */ }
+    return { mode: 'per', pre: 'tudo', from: '', to: '', ref: new Date(), desc, conf: false, undo: null };
   });
   const [hash, setHash] = useState(window.location.hash);
   const [paymentTimer, setPaymentTimer] = useState<ReturnType<typeof setTimeout> | null>(null);
@@ -101,9 +101,9 @@ function App() {
   const periodTrips = useMemo(() => trips.filter(t => !rg || (t.when.slice(0, 10) >= rg[0] && t.when.slice(0, 10) <= rg[1])), [trips, rg?.[0], rg?.[1]]);
   const openTrips = periodTrips.filter(t => !t.paidAt);
   const allOpen = trips.filter(t => !t.paidAt);
-  const periodAgg = agg(periodTrips, state.desl);
-  const openAgg = agg(openTrips, state.desl);
-  const totalOpenAgg = agg(allOpen, state.desl);
+  const periodAgg = agg(periodTrips);
+  const openAgg = agg(openTrips);
+  const totalOpenAgg = agg(allOpen);
 
   if (tripsQuery.isLoading) {
     return <main className="shell"><h1>Viagens particulares</h1><div className="card empty" role="status">Carregando viagens…</div></main>;
@@ -131,11 +131,6 @@ function App() {
       const today = new Date(); patch.from = ymd(addDays(today, -(Number(id) - 1))); patch.to = ymd(today);
     }
     update(patch);
-  };
-  const toggleDesl = () => {
-    const desl = !state.desl;
-    try { localStorage.setItem('viagens-desl', desl ? '1' : '0'); } catch { /* local storage unavailable */ }
-    update({ desl });
   };
   const mergeUpdatedTrips = (updated: Trip[]) => {
     const byId = new Map(updated.map(trip => [trip.id, trip]));
@@ -206,13 +201,12 @@ function App() {
   );
 
   const statsDetails = () => {
-    const km = periodAgg.km + (state.desl ? periodAgg.dk : 0);
     return <>
       <div className="detail-label">Detalhes</div>
       <div className="detail-breakdown">
-        <div className="break-row"><span>Quilometragem total{periodAgg.dk > 0 ? ` · ${state.desl ? 'Com deslocamento' : 'Sem deslocamento'}` : ''}</span><b>{fmt(km)} km</b></div>
-        <div className="break-row"><span>Valor médio por km</span><b>{km ? money(periodAgg.v / km) : '—'}</b></div>
-        {periodAgg.dk > 0 && <div className="break-row"><span>Deslocamento · {state.desl ? 'Incluído' : 'Não considerado'}</span><b>{fmt(periodAgg.dk)} km</b></div>}
+        <div className="break-row"><span>Quilometragem total</span><b>{fmt(periodAgg.rod)} km</b></div>
+        <div className="break-row"><span>Valor médio por km</span><b>{periodAgg.rod ? money(periodAgg.v / periodAgg.rod) : '—'}</b></div>
+        {periodAgg.dk > 0 && <div className="break-row"><span>Deslocamento</span><b>{fmt(periodAgg.dk)} km</b></div>}
       </div>
     </>;
   };
@@ -222,7 +216,7 @@ function App() {
     return <div className="it" role="button" tabIndex={0} key={t.id} data-testid={`trip-row-${t.id}`} onClick={() => goTrip(t.id)} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') goTrip(t.id); }}>
       <span className="dot" style={{ background: colorOf(t.dest) }}/>
       <div className="mid"><div className="nm">{t.dest}</div><div className="dt">{[hhmm(d), t.orig ? `de ${t.orig}` : '', t.description || ''].filter(Boolean).join(' · ')}</div></div>
-      <div className="rt"><b>{money(total(t, state.desl))}</b><span>{fmt(shownKm(t, state.desl))} km</span>{t.paidAt && <div className="pill pg">Pago</div>}</div>
+      <div className="rt"><b>{money(total(t))}</b><span>{fmt(shownKm(t))} km</span>{t.paidAt && <div className="pill pg">Pago</div>}</div>
       <ChevronRight size={19}/>
     </div>;
   };
@@ -231,22 +225,22 @@ function App() {
     const days = Array.from(new Set(sorted.map(t => t.when.slice(0, 10))));
     return days.map(day => {
       const group = sorted.filter(t => t.when.slice(0, 10) === day);
-      return <div key={day}><div className="grp"><span>{dateLabel(group[0])}</span><span>{money(group.reduce((s, t) => s + total(t, state.desl), 0))}</span></div><div className="card list">{group.map(listItem)}</div></div>;
+      return <div key={day}><div className="grp"><span>{dateLabel(group[0])}</span><span>{money(group.reduce((s, t) => s + total(t), 0))}</span></div><div className="card list">{group.map(listItem)}</div></div>;
     });
   };
   const detailsComposition = () => {
-    const kmTotal = state.desl ? openAgg.rod : openAgg.km;
+    const kmTotal = openAgg.rod;
     const displacementCount = openTrips.filter(t => (t.desl || 0) > 0).length;
-    const tripValue = openAgg.off; const displacementValue = openAgg.on - openAgg.off; const hasDisplacement = openAgg.dk > 0;
+    const tripValue = openAgg.tripValue; const displacementValue = openAgg.displacementValue; const hasDisplacement = openAgg.dk > 0;
     const pct = (x: number) => openAgg.v ? `${Math.round(x / openAgg.v * 100)}%` : '';
     return <div className="rb" hidden={!state.desc}>
       <div className="rt0">Composição do valor</div>
       {hasDisplacement && <div className="stk" aria-hidden="true">
         {tripValue > 0 && <i style={{ flex: tripValue, background: 'hsl(var(--c0))' }}/>}
-        {state.desl && displacementValue > 0 && <i style={{ flex: displacementValue, background: 'hsl(var(--c1))' }}/>}
+        {displacementValue > 0 && <i style={{ flex: displacementValue, background: 'hsl(var(--c1))' }}/>}
       </div>}
       <div className="li"><span className="dot" style={{ background: 'hsl(var(--c0))' }}/><div className="mid"><div className="nm">Viagens</div><div className="sb">{fmt(openAgg.km)} km · {plural(openTrips.length, 'viagem', 'viagens')}</div></div><div className="rt"><b>{money(tripValue)}</b>{hasDisplacement && <span>{pct(tripValue)}</span>}</div></div>
-      {hasDisplacement && <div className={`li${state.desl ? '' : ' off'}`}><span className="dot" style={{ background: 'hsl(var(--c1))' }}/><div className="mid"><div className="nm">Deslocamento {!state.desl && <em className="tag">Não incluído</em>}</div><div className="sb">{fmt(openAgg.dk)} km · em {plural(displacementCount, 'viagem', 'viagens')}</div></div><div className="rt"><b>{money(displacementValue)}</b>{state.desl && <span>{pct(displacementValue)}</span>}</div></div>}
+      {hasDisplacement && <div className="li"><span className="dot" style={{ background: 'hsl(var(--c1))' }}/><div className="mid"><div className="nm">Deslocamento</div><div className="sb">{fmt(openAgg.dk)} km · em {plural(displacementCount, 'viagem', 'viagens')}</div></div><div className="rt"><b>{money(displacementValue)}</b><span>{pct(displacementValue)}</span></div></div>}
       <div className="tot"><b>Total a pagar <span className="sb">{fmt(kmTotal)} km</span></b><span className="am">{money(openAgg.v)}</span></div>
       <div className="mt"><div><div className="k">Média por km</div><div className="v">{kmTotal ? money(openAgg.v / kmTotal) : '—'}</div></div><div><div className="k">Média por viagem</div><div className="v">{money(openAgg.v / openTrips.length)}</div></div></div>
     </div>;
@@ -259,29 +253,23 @@ function App() {
       <div className="hdiv"/>
       <div className="l">{periodAgg.n ? `Total do período · ${plural(periodAgg.n, 'viagem', 'viagens')}` : 'Total do período'}</div>
       <div className="v">{money(periodAgg.v)}</div>
-      {periodAgg.n > 0 && periodAgg.dk > 0 && <div className="s">{state.desl ? `${money(periodAgg.off)} viagem + ${money(periodAgg.on - periodAgg.off)} deslocamento` : `${money(periodAgg.off)} viagem · deslocamento não incluído`}</div>}
+      {periodAgg.n > 0 && periodAgg.dk > 0 && <div className="s">{money(periodAgg.tripValue)} viagem + {money(periodAgg.displacementValue)} deslocamento</div>}
       {periodAgg.n === 0 ? <div className="s">Nenhuma viagem neste período</div> : statsDetails()}
       {periodAgg.n > 0 && <div className="hst" style={{ gridTemplateColumns: `repeat(${periodAgg.dk > 0 ? 3 : 1},1fr)` }}>
         {periodAgg.dk > 0 ? <>
-          <div className={state.desl ? 'off' : ''}><div className="k">Corrida</div><div className="kk">{fmt(periodAgg.km)} km</div><div className="rs">{money(periodAgg.off)}</div></div>
-          <div className={state.desl ? '' : 'off'}><div className="k">Deslocamento</div><div className="kk">{fmt(periodAgg.dk)} km</div><div className="rs">{money(periodAgg.on - periodAgg.off)}</div></div>
-          <div><div className="k">Total</div><div className="kk">{fmt(periodAgg.rod)} km</div><div className="rs">{money(periodAgg.on)}</div></div>
+          <div><div className="k">Corrida</div><div className="kk">{fmt(periodAgg.km)} km</div><div className="rs">{money(periodAgg.tripValue)}</div></div>
+          <div><div className="k">Deslocamento</div><div className="kk">{fmt(periodAgg.dk)} km</div><div className="rs">{money(periodAgg.displacementValue)}</div></div>
+          <div><div className="k">Total</div><div className="kk">{fmt(periodAgg.rod)} km</div><div className="rs">{money(periodAgg.v)}</div></div>
         </> : <div><div className="k">Km rodados</div><div className="kk">{fmt(periodAgg.rod)} km</div></div>}
       </div>}
     </section>
-    <button className="sw card" type="button" role="switch" aria-checked={state.desl} onClick={toggleDesl}>
-      <RouteIcon size={20}/>
-      <span className="swt"><b>Contar deslocamento</b><span>{state.desl ? 'Somando o km até o embarque' : 'Só o km da corrida'}</span></span>
-      <span className="tg"><span className="kn"/></span>
-    </button>
-
     {paymentError && <div className="card payment-error" role="alert">{paymentError}</div>}
-    {state.undo && <div className="card op ok"><CircleCheck size={22}/><div className="mid"><b>Pagamento registrado</b><span>{plural(state.undo.length, 'viagem', 'viagens')} · {money(trips.filter(t => state.undo?.includes(t.id)).reduce((s, t) => s + total(t, state.desl), 0))}</span></div><button className="pgc" type="button" disabled={paymentMutation.isPending} onClick={() => void undoPayment()}>Desfazer</button></div>}
+    {state.undo && <div className="card op ok"><CircleCheck size={22}/><div className="mid"><b>Pagamento registrado</b><span>{plural(state.undo.length, 'viagem', 'viagens')} · {money(trips.filter(t => state.undo?.includes(t.id)).reduce((s, t) => s + total(t), 0))}</span></div><button className="pgc" type="button" disabled={paymentMutation.isPending} onClick={() => void undoPayment()}>Desfazer</button></div>}
     {openTrips.length > 0 ? <section className="card rcp">
       <button className="rh" type="button" aria-expanded={state.desc} onClick={setDesc}>
         <div className="tp"><Wallet size={19}/><span>Em aberto · {plural(openTrips.length, 'viagem', 'viagens')}</span><ChevronDown size={19}/></div>
         <div className="hv">{money(openAgg.v)}</div>
-        <div className="hs">{state.desl ? 'Viagens + deslocamento, a pagar' : 'Só viagens, a pagar'}</div>
+        <div className="hs">{openAgg.dk > 0 ? 'Viagens + deslocamento, a pagar' : 'Viagens, a pagar'}</div>
       </button>
       {detailsComposition()}
       <div className="pgf">{!state.conf ? <button className="pgb" type="button" onClick={() => update({ conf: true })}><Banknote size={20}/>Pagar {money(openAgg.v)}</button> : <>
@@ -306,8 +294,8 @@ function App() {
       <div className="sub">{cap(d.toLocaleDateString('pt-BR', { weekday: 'long' }))}, {d.toLocaleDateString('pt-BR')} às {hhmm(d)}</div>
       <section className="card hero" style={{ marginTop: 14 }}>
         <div className="l">{t.paidAt ? 'Valor pago' : 'Valor a pagar'}</div>
-        <div className="v">{money(total(t, state.desl))}</div>
-        <div className="s">{fmt(shownKm(t, state.desl))} km · {state.desl && t.desl != null ? 'com deslocamento' : 'sem deslocamento'}</div>
+        <div className="v">{money(total(t))}</div>
+        <div className="s">{fmt(shownKm(t))} km</div>
       </section>
       <div className="sec" style={{ marginBottom: 10 }}>Trajeto</div>
       <section className="card route detail-card">
@@ -326,7 +314,7 @@ function App() {
         {keyValue('Valor por km', money(t.rate))}
         {keyValue(`Corrida (${fmt(t.km)} km)`, money(t.km * t.rate))}
         {!!t.desl && keyValue(`Deslocamento (${fmt(t.desl)} km)`, money(displacementValue))}
-        {t.desl ? <>{keyValue('Total com deslocamento', money(total(t, true)), state.desl)}{keyValue('Total sem deslocamento', money(total(t, false)), !state.desl)}</> : keyValue('Total', money(total(t, state.desl)), true)}
+        {keyValue('Total', money(total(t)), true)}
       </section>
       <div className="sec" style={{ marginBottom: 10 }}>Pagamento</div>
       <section className="card detail-card">
