@@ -1,0 +1,28 @@
+kind = "web"
+previewPath = "/"
+title = "Viagens"
+description = "App mobile-first para consultar viagens particulares, valores por período, trajetos e pagamentos em aberto."
+version = "1.0.0"
+id = "artifacts/viagens"
+router = "path"
+
+[[services]]
+name = "web"
+paths = [ "/" ]
+localPort = 24161
+
+[services.development]
+run = "pnpm --filter @workspace/viagens run dev"
+
+[services.production]
+build = [ "pnpm", "--filter", "@workspace/viagens", "run", "build" ]
+serve = "static"
+publicDir = "artifacts/viagens/dist/public"
+
+[[services.production.rewrites]]
+from = "/*"
+to = "/index.html"
+
+[services.env]
+PORT = "24161"
+BASE_PATH = "/"
