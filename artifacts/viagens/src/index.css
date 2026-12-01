@@ -141,6 +141,8 @@ h1 { font: 800 24px/1.2 var(--font-display); margin: 2px 0 14px; letter-spacing:
 .mt .v { font-size:18px;font-weight:700;margin-top:2px;font-variant-numeric:tabular-nums;white-space:nowrap; }
 .pgf { padding:4px 16px 16px; }
 .pgb { display:flex;align-items:center;justify-content:center;gap:8px;width:100%;padding:14px;border:0;border-radius:14px;background:hsl(var(--ac));color:white;font-size:16px;font-weight:700;font-variant-numeric:tabular-nums; }
+.pgb:disabled,.pgc:disabled { opacity:.6;cursor:wait; }
+.payment-error { margin-top:12px;padding:14px 16px;color:hsl(var(--warn));background:hsl(var(--warn-bg));border-color:hsl(var(--warn-bg));font-size:14px; }
 .pgq { font-size:15px;font-weight:600;margin:2px 0 12px; }
 .pgr { display:flex;gap:10px; }
 .pgr .pgb { flex:1.5; }

@@ -1,34 +1,23 @@
 import { useEffect, useMemo, useState } from 'react';
+import { useQueryClient } from '@tanstack/react-query';
+import {
+  getListTripsQueryKey,
+  useListTrips,
+  useUpdateTripPayments,
+} from '@workspace/api-client-react';
+import type { Trip } from '@workspace/api-client-react';
 import {
   Banknote, CalendarDays, ChevronDown, ChevronLeft, ChevronRight,
   CircleCheck, Route as RouteIcon, Wallet,
 } from 'lucide-react';
 
-type Trip = {
-  id: number; when: string; orig?: string; via?: string; dest: string;
-  desc?: string; km: number; rate: number; desl?: number; deslRate?: number;
-  paidAt?: string; basePaid?: boolean;
-};
 type Mode = 'dia' | 'sem' | 'mes' | 'per';
 type State = {
   mode: Mode; pre: string; from: string; to: string; ref: Date;
   desl: boolean; desc: boolean; conf: boolean; undo: number[] | null;
 };
 
-const TRIPS: Trip[] = [
-  { id: 1, when: '2026-11-24T07:00', orig: 'Conveniência Posto Picapau', dest: 'Casa no Riacho das Pedras', km: 6, rate: 1 },
-  { id: 2, when: '2026-11-24T11:00', orig: 'Casa no Riacho das Pedras', dest: 'Shopping Itaú', km: 4, rate: 1 },
-  { id: 3, when: '2026-11-24T23:00', orig: 'Shopping Itaú', dest: 'Casa no Riacho das Pedras', km: 4, rate: 1 },
-  { id: 4, when: '2026-11-25T18:45', orig: 'Casa no Riacho das Pedras', dest: 'Conveniência Posto Picapau via Expressa', km: 5, rate: 1, desl: 2 },
-  { id: 5, when: '2026-11-26T07:00', orig: 'Conveniência Posto Picapau', via: 'Posto de saúde', dest: 'Casa no Riacho das Pedras', km: 9, rate: 1, desl: 0 },
-  { id: 6, when: '2026-11-27T18:50', orig: 'Casa no Riacho das Pedras', dest: 'Conveniência Posto Picapau via Expressa', km: 5, rate: 1, desl: 15 },
-  { id: 7, when: '2026-11-28T07:00', orig: 'Conveniência Posto Picapau', dest: 'Casa no Riacho das Pedras', km: 6, rate: 1 },
-  { id: 8, when: '2026-11-28T10:50', orig: 'Casa no Riacho das Pedras', dest: 'Shopping Itaú', km: 4, rate: 1 },
-  { id: 9, when: '2026-11-28T23:20', orig: 'Shopping Itaú', dest: 'Casa no Riacho das Pedras', km: 4, rate: 1 },
-  { id: 10, when: '2026-11-29T18:45', orig: 'Casa no Riacho das Pedras', dest: 'Conveniência Posto Picapau via Expressa', km: 5, rate: 1, desl: 5 },
-  { id: 11, when: '2026-12-01T12:20', orig: 'Shopping Itaú', dest: 'Bairro Retiro, Contagem', desc: 'Casa da amiga', km: 20, rate: 1, desl: 5 },
-];
-const DESTS = ['Conveniência Posto Picapau via Expressa', 'Shopping Itaú', 'Casa no Riacho das Pedras', 'Bairro Retiro, Contagem'];
+const EMPTY_TRIPS: Trip[] = [];
 const PRE = [['tudo', 'Tudo'], ['7', '7 dias'], ['30', '30 dias'], ['custom', 'Personalizado']];
 const money = (n: number) => n.toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' });
 const fmt = (n: number) => n.toLocaleString('pt-BR', { maximumFractionDigits: 1 });
@@ -40,7 +29,11 @@ const monday = (d: Date) => addDays(d, -((d.getDay() + 6) % 7));
 const cap = (s: string) => s.charAt(0).toUpperCase() + s.slice(1);
 const plural = (n: number, a: string, b: string) => `${n} ${n === 1 ? a : b}`;
 const hhmm = (d: Date) => d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
-const colorOf = (name: string) => `hsl(var(--c${Math.max(0, DESTS.indexOf(name))}))`;
+const colorOf = (name: string) => {
+  let index = 0;
+  for (const character of name) index = (index * 33 + character.charCodeAt(0)) % 4;
+  return `hsl(var(--c${index}))`;
+};
 const total = (t: Trip, desl: boolean) => t.km * t.rate + (desl ? (t.desl || 0) * (t.deslRate ?? t.rate) : 0);
 const shownKm = (t: Trip, desl: boolean) => t.km + (desl ? (t.desl || 0) : 0);
 
@@ -59,23 +52,20 @@ const dateLabel = (trip: Trip) => {
   const d = new Date(trip.when);
   return d.toLocaleDateString('pt-BR', { weekday: 'long', day: '2-digit', month: '2-digit' });
 };
-const initialTrips = () => {
-  let saved: Record<string, string> = {};
-  try { saved = JSON.parse(localStorage.getItem('viagens-pagos') || '{}') as Record<string, string>; } catch { /* local storage unavailable */ }
-  return TRIPS.map(t => ({ ...t, basePaid: !!t.paidAt, paidAt: t.paidAt || saved[t.id] }));
-};
-
 function App() {
-  const [trips, setTrips] = useState<Trip[]>(initialTrips);
+  const queryClient = useQueryClient();
+  const tripsQuery = useListTrips();
+  const paymentMutation = useUpdateTripPayments();
+  const trips = tripsQuery.data ?? EMPTY_TRIPS;
   const [state, setState] = useState<State>(() => {
     let desl = true; let desc = true;
     try { desl = localStorage.getItem('viagens-desl') !== '0'; desc = localStorage.getItem('viagens-desc') !== '0'; } catch { /* local storage unavailable */ }
     return { mode: 'per', pre: 'tudo', from: '', to: '', ref: new Date(), desl, desc, conf: false, undo: null };
   });
   const [hash, setHash] = useState(window.location.hash);
-  const [toast, setToast] = useState('');
   const [paymentTimer, setPaymentTimer] = useState<ReturnType<typeof setTimeout> | null>(null);
   const [previous, setPrevious] = useState('inicio');
+  const [paymentError, setPaymentError] = useState('');
 
   useEffect(() => {
     const onHash = () => { setHash(window.location.hash); window.scrollTo(0, 0); };
@@ -115,6 +105,19 @@ function App() {
   const openAgg = agg(openTrips, state.desl);
   const totalOpenAgg = agg(allOpen, state.desl);
 
+  if (tripsQuery.isLoading) {
+    return <main className="shell"><h1>Viagens particulares</h1><div className="card empty" role="status">Carregando viagens…</div></main>;
+  }
+  if (tripsQuery.isError) {
+    return <main className="shell">
+      <h1>Viagens particulares</h1>
+      <div className="card empty" role="alert">
+        <div>Não foi possível carregar as viagens.</div>
+        <button className="pgc" type="button" onClick={() => void tripsQuery.refetch()}>Tentar novamente</button>
+      </div>
+    </main>;
+  }
+
   const shift = (direction: number) => {
     const r = state.ref;
     const ref = state.mode === 'dia' ? addDays(r, direction) : state.mode === 'sem' ? addDays(r, 7 * direction) : new Date(r.getFullYear(), r.getMonth() + direction, 1);
@@ -134,28 +137,43 @@ function App() {
     try { localStorage.setItem('viagens-desl', desl ? '1' : '0'); } catch { /* local storage unavailable */ }
     update({ desl });
   };
-  const savePaid = (updated: Trip[]) => {
-    try {
-      const m: Record<number, string> = {};
-      updated.forEach(t => { if (t.paidAt && !t.basePaid) m[t.id] = t.paidAt; });
-      localStorage.setItem('viagens-pagos', JSON.stringify(m));
-    } catch { /* local storage unavailable */ }
+  const mergeUpdatedTrips = (updated: Trip[]) => {
+    const byId = new Map(updated.map(trip => [trip.id, trip]));
+    queryClient.setQueryData<Trip[]>(getListTripsQueryKey(), current =>
+      current ? current.map(trip => byId.get(trip.id) ?? trip) : updated,
+    );
+    void queryClient.invalidateQueries({ queryKey: getListTripsQueryKey() });
   };
-  const payTrips = () => {
-    const today = ymd(new Date());
+  const payTrips = async () => {
     const ids = openTrips.map(t => t.id);
-    const updated = trips.map(t => ids.includes(t.id) ? { ...t, paidAt: today } : t);
-    setTrips(updated); savePaid(updated); update({ undo: ids, conf: false });
-    if (paymentTimer) clearTimeout(paymentTimer);
-    const timer = setTimeout(() => { update({ undo: null }); setToast(''); }, 30000);
-    setPaymentTimer(timer);
+    if (!ids.length) return;
+    setPaymentError('');
+    try {
+      const updated = await paymentMutation.mutateAsync({ data: { tripIds: ids, paidAt: ymd(new Date()) } });
+      mergeUpdatedTrips(updated);
+      update({ undo: ids, conf: false });
+      if (paymentTimer) clearTimeout(paymentTimer);
+      setPaymentTimer(setTimeout(() => {
+        update({ undo: null });
+        setPaymentTimer(null);
+      }, 30000));
+    } catch {
+      setPaymentError('Não foi possível registrar o pagamento. Tente novamente.');
+    }
   };
-  const undoPayment = () => {
+  const undoPayment = async () => {
     const ids = state.undo || [];
-    const updated = trips.map(t => ids.includes(t.id) && !t.basePaid ? { ...t, paidAt: undefined } : t);
-    setTrips(updated); savePaid(updated); update({ undo: null, conf: false });
-    if (paymentTimer) clearTimeout(paymentTimer);
-    setToast('');
+    if (!ids.length) return;
+    setPaymentError('');
+    try {
+      const updated = await paymentMutation.mutateAsync({ data: { tripIds: ids, paidAt: null } });
+      mergeUpdatedTrips(updated);
+      update({ undo: null, conf: false });
+      if (paymentTimer) clearTimeout(paymentTimer);
+      setPaymentTimer(null);
+    } catch {
+      setPaymentError('Não foi possível desfazer o pagamento. Tente novamente.');
+    }
   };
   const setDesc = () => {
     const desc = !state.desc;
@@ -203,7 +221,7 @@ function App() {
     const d = new Date(t.when);
     return <div className="it" role="button" tabIndex={0} key={t.id} data-testid={`trip-row-${t.id}`} onClick={() => goTrip(t.id)} onKeyDown={e => { if (e.key === 'Enter' || e.key === ' ') goTrip(t.id); }}>
       <span className="dot" style={{ background: colorOf(t.dest) }}/>
-      <div className="mid"><div className="nm">{t.dest}</div><div className="dt">{[hhmm(d), t.orig ? `de ${t.orig}` : '', t.desc || ''].filter(Boolean).join(' · ')}</div></div>
+      <div className="mid"><div className="nm">{t.dest}</div><div className="dt">{[hhmm(d), t.orig ? `de ${t.orig}` : '', t.description || ''].filter(Boolean).join(' · ')}</div></div>
       <div className="rt"><b>{money(total(t, state.desl))}</b><span>{fmt(shownKm(t, state.desl))} km</span>{t.paidAt && <div className="pill pg">Pago</div>}</div>
       <ChevronRight size={19}/>
     </div>;
@@ -224,11 +242,11 @@ function App() {
     return <div className="rb" hidden={!state.desc}>
       <div className="rt0">Composição do valor</div>
       {hasDisplacement && <div className="stk" aria-hidden="true">
-        {tripValue > 0 && <i style={{ flex: tripValue, background: colorOf(DESTS[0]) }}/>}
-        {state.desl && displacementValue > 0 && <i style={{ flex: displacementValue, background: colorOf('Shopping Itaú') }}/>}
+        {tripValue > 0 && <i style={{ flex: tripValue, background: 'hsl(var(--c0))' }}/>}
+        {state.desl && displacementValue > 0 && <i style={{ flex: displacementValue, background: 'hsl(var(--c1))' }}/>}
       </div>}
-      <div className="li"><span className="dot" style={{ background: colorOf(DESTS[0]) }}/><div className="mid"><div className="nm">Viagens</div><div className="sb">{fmt(openAgg.km)} km · {plural(openTrips.length, 'viagem', 'viagens')}</div></div><div className="rt"><b>{money(tripValue)}</b>{hasDisplacement && <span>{pct(tripValue)}</span>}</div></div>
-      {hasDisplacement && <div className={`li${state.desl ? '' : ' off'}`}><span className="dot" style={{ background: colorOf('Shopping Itaú') }}/><div className="mid"><div className="nm">Deslocamento {!state.desl && <em className="tag">Não incluído</em>}</div><div className="sb">{fmt(openAgg.dk)} km · em {plural(displacementCount, 'viagem', 'viagens')}</div></div><div className="rt"><b>{money(displacementValue)}</b>{state.desl && <span>{pct(displacementValue)}</span>}</div></div>}
+      <div className="li"><span className="dot" style={{ background: 'hsl(var(--c0))' }}/><div className="mid"><div className="nm">Viagens</div><div className="sb">{fmt(openAgg.km)} km · {plural(openTrips.length, 'viagem', 'viagens')}</div></div><div className="rt"><b>{money(tripValue)}</b>{hasDisplacement && <span>{pct(tripValue)}</span>}</div></div>
+      {hasDisplacement && <div className={`li${state.desl ? '' : ' off'}`}><span className="dot" style={{ background: 'hsl(var(--c1))' }}/><div className="mid"><div className="nm">Deslocamento {!state.desl && <em className="tag">Não incluído</em>}</div><div className="sb">{fmt(openAgg.dk)} km · em {plural(displacementCount, 'viagem', 'viagens')}</div></div><div className="rt"><b>{money(displacementValue)}</b>{state.desl && <span>{pct(displacementValue)}</span>}</div></div>}
       <div className="tot"><b>Total a pagar <span className="sb">{fmt(kmTotal)} km</span></b><span className="am">{money(openAgg.v)}</span></div>
       <div className="mt"><div><div className="k">Média por km</div><div className="v">{kmTotal ? money(openAgg.v / kmTotal) : '—'}</div></div><div><div className="k">Média por viagem</div><div className="v">{money(openAgg.v / openTrips.length)}</div></div></div>
     </div>;
@@ -257,7 +275,8 @@ function App() {
       <span className="tg"><span className="kn"/></span>
     </button>
 
-    {state.undo && <div className="card op ok"><CircleCheck size={22}/><div className="mid"><b>Pagamento registrado</b><span>{plural(state.undo.length, 'viagem', 'viagens')} · {money(trips.filter(t => state.undo?.includes(t.id)).reduce((s, t) => s + total(t, state.desl), 0))}</span></div><button className="pgc" type="button" onClick={undoPayment}>Desfazer</button></div>}
+    {paymentError && <div className="card payment-error" role="alert">{paymentError}</div>}
+    {state.undo && <div className="card op ok"><CircleCheck size={22}/><div className="mid"><b>Pagamento registrado</b><span>{plural(state.undo.length, 'viagem', 'viagens')} · {money(trips.filter(t => state.undo?.includes(t.id)).reduce((s, t) => s + total(t, state.desl), 0))}</span></div><button className="pgc" type="button" disabled={paymentMutation.isPending} onClick={() => void undoPayment()}>Desfazer</button></div>}
     {openTrips.length > 0 ? <section className="card rcp">
       <button className="rh" type="button" aria-expanded={state.desc} onClick={setDesc}>
         <div className="tp"><Wallet size={19}/><span>Em aberto · {plural(openTrips.length, 'viagem', 'viagens')}</span><ChevronDown size={19}/></div>
@@ -267,7 +286,7 @@ function App() {
       {detailsComposition()}
       <div className="pgf">{!state.conf ? <button className="pgb" type="button" onClick={() => update({ conf: true })}><Banknote size={20}/>Pagar {money(openAgg.v)}</button> : <>
         <div className="pgq">Marcar {plural(openTrips.length, 'viagem', 'viagens')} como {openTrips.length === 1 ? 'paga' : 'pagas'} ({money(openAgg.v)})?</div>
-        <div className="pgr"><button className="pgc" type="button" onClick={() => update({ conf: false })}>Cancelar</button><button className="pgb" type="button" onClick={payTrips}>Confirmar pagamento</button></div>
+        <div className="pgr"><button className="pgc" type="button" disabled={paymentMutation.isPending} onClick={() => update({ conf: false })}>Cancelar</button><button className="pgb" type="button" disabled={paymentMutation.isPending} onClick={() => void payTrips()}>{paymentMutation.isPending ? 'Salvando…' : 'Confirmar pagamento'}</button></div>
       </>}</div>
     </section> : totalOpenAgg.n > 0 ? <div className="card op ok"><CircleCheck size={22}/><div className="mid"><b>Nada em aberto neste período</b><span>{money(totalOpenAgg.v)} em aberto em outros períodos</span></div></div> : null}
     <div className="sec" id="lista" style={{ marginBottom: 4 }}>Histórico</div>
@@ -294,7 +313,7 @@ function App() {
       <section className="card route detail-card">
         {t.orig && <div className="p"><div className="k">Saída</div><div className="n">{t.orig}</div></div>}
         {t.via && <div className="p"><div className="k">Parada</div><div className="n">{t.via}</div></div>}
-        <div className="p e"><div className="k">Destino</div><div className="n">{t.dest}</div>{t.desc && <div className="k">{t.desc}</div>}</div>
+        <div className="p e"><div className="k">Destino</div><div className="n">{t.dest}</div>{t.description && <div className="k">{t.description}</div>}</div>
       </section>
       <div className="sec" style={{ marginBottom: 10 }}>Quilometragem</div>
       <section className="card detail-card">
@@ -320,7 +339,6 @@ function App() {
   const isDetail = hash.startsWith('#viagem-');
   return <>
     <div id="app">{isDetail ? detail() : home()}</div>
-    {toast && <div className="toast" role="status">{toast}</div>}
   </>;
 }
 

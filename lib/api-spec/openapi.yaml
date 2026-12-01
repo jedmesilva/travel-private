@@ -10,6 +10,8 @@ servers:
 tags:
   - name: health
     description: Health operations
+  - name: trips
+    description: Trip records and payments
 paths:
   /healthz:
     get:
@@ -24,6 +26,44 @@ paths:
             application/json:
               schema:
                 $ref: "#/components/schemas/HealthStatus"
+  /trips:
+    get:
+      operationId: listTrips
+      tags: [trips]
+      summary: List all trips
+      responses:
+        "200":
+          description: Trip records
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Trip"
+  /trips/payments:
+    patch:
+      operationId: updateTripPayments
+      tags: [trips]
+      summary: Mark trips paid or undo a payment
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/TripPaymentUpdate"
+      responses:
+        "200":
+          description: Updated trips
+          content:
+            application/json:
+              schema:
+                type: array
+                items:
+                  $ref: "#/components/schemas/Trip"
+        "400":
+          description: Invalid payment update
+        "404":
+          description: One or more trips do not exist
 components:
   schemas:
     HealthStatus:
@@ -33,4 +73,45 @@ components:
           type: string
       required:
         - status
+    Trip:
+      type: object
+      properties:
+        id:
+          type: integer
+        when:
+          type: string
+          pattern: '^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}$'
+        orig:
+          type: [string, "null"]
+        via:
+          type: [string, "null"]
+        dest:
+          type: string
+        description:
+          type: [string, "null"]
+        km:
+          type: number
+        rate:
+          type: number
+        desl:
+          type: [number, "null"]
+        deslRate:
+          type: [number, "null"]
+        paidAt:
+          type: [string, "null"]
+          pattern: '^\d{4}-\d{2}-\d{2}$'
+      required: [id, when, orig, via, dest, description, km, rate, desl, deslRate, paidAt]
+    TripPaymentUpdate:
+      type: object
+      properties:
+        tripIds:
+          type: array
+          items:
+            type: integer
+          minItems: 1
+          uniqueItems: true
+        paidAt:
+          type: [string, "null"]
+          pattern: '^\d{4}-\d{2}-\d{2}$'
+      required: [tripIds, paidAt]
 
